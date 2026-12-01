@@ -1,0 +1,55 @@
+name: Qualify Incoming Reviewer prerelease
+on:
+  push:
+    branches: [development/incoming-reviewer-rc2]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - name: Locked dependencies and synthetic scratch
+        run: |
+          python -m pip install uv==0.12.10
+          uv sync --locked --python 3.12
+          mkdir -p "$RUNNER_TEMP/wormhole-reviewer"
+          printf 'WORMHOLE_TEST_TMPDIR=%s\nTMPDIR=%s\n' "$RUNNER_TEMP/wormhole-reviewer" "$RUNNER_TEMP/wormhole-reviewer" >> "$GITHUB_ENV"
+      - name: Backend, file-backed fault cases and migration consistency
+        run: |
+          uv run python manage.py test tests --settings=tests.settings --noinput
+          uv run python manage.py test tests --settings=tests.vault_settings --noinput
+          uv run python manage.py makemigrations --check --dry-run --settings=tests.settings
+          uv run ruff check .
+      - name: Real browser workflows
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+          npm run test:browser
+      - name: Build pinned amd64 image
+        run: |
+          sed 's|python:3.12-slim-bookworm|python@sha256:1475c4f5b6bcb7d35e57661d6f5d7429ec4041275633c15f2b49350ac898276d|g' Dockerfile > "$RUNNER_TEMP/Dockerfile.amd64"
+          docker build --platform linux/amd64 --label org.opencontainers.image.source=https://github.com/murmuur22/wormhole --label "org.opencontainers.image.revision=$GITHUB_SHA" --label org.opencontainers.image.version=0.2.1-rc2 -t wormhole:0.2.1-rc2 -f "$RUNNER_TEMP/Dockerfile.amd64" .
+      - name: Exact-image HTTP upgrade, reviewer disposition and Trash qualification
+        run: bash scripts/qualify_reviewer_image.sh wormhole:0.2.1-rc2
+      - name: Package tested image
+        run: |
+          mkdir -p dist
+          docker save wormhole:0.2.1-rc2 | gzip -n > dist/wormhole-0.2.1-rc2-linux-amd64.docker.tar.gz
+          docker image inspect wormhole:0.2.1-rc2 > dist/image-inspect.json
+          printf '%s\n' "$GITHUB_SHA" > dist/source-commit.txt
+          cp docs/reviewer-release-candidate.md dist/OPERATOR-NOTES.md
+          (cd dist && sha256sum wormhole-0.2.1-rc2-linux-amd64.docker.tar.gz image-inspect.json source-commit.txt OPERATOR-NOTES.md > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wormhole-0.2.1-rc2-build
+          path: dist/
+          if-no-files-found: error

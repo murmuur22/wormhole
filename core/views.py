@@ -11,35 +11,55 @@ from django.http import FileResponse, Http404
 VERSION = tomllib.loads(
     (Path(__file__).resolve().parent.parent / "pyproject.toml").read_text()
 )["project"]["version"]
+SCHEMA_VERSION = 3
 
 
 def health(request):
     from django.conf import settings
     from django.db import DatabaseError
+    from core.personal import root_directory
     from core.storage import verify_archive, Rejected
-    from core.models import Upload
+    from core.models import (
+        DestinationPreset, PersonalAssignment, PersonalBucket, PersonalRoot,
+        ReviewItem, ReviewDisposition, TrashPolicy, TrashExpiry, Upload, Vault,
+    )
 
     try:
         verify_archive()
-        Upload.objects.exists()
+        # Probe additive schema too: old-schema startup must not claim health.
+        ReviewItem.objects.first()
+        DestinationPreset.objects.first()
+        ReviewDisposition.objects.first()
+        TrashPolicy.objects.first()
+        TrashExpiry.objects.first()
+        Upload.objects.values("vault_id", "vault_path", "personal_generation").first()
+        Vault.objects.values("personal_root_id").first()
+        personal_root = PersonalRoot.objects.first()
+        PersonalBucket.objects.values("folder", "folder_key").first()
+        PersonalAssignment.objects.values("user_id", "bucket_id", "active", "generation").first()
+        if settings.VAULT_ENABLED and personal_root is not None:
+            with root_directory(personal_root):
+                pass
     except (OSError, Rejected, DatabaseError):
         return JsonResponse(
             {
                 "status": "unavailable",
                 "version": VERSION,
-                "schema": 1,
+                "schema": SCHEMA_VERSION,
                 "surface": settings.SURFACE,
             },
             status=503,
         )
     return JsonResponse(
-        {"status": "ok", "version": VERSION, "schema": 1, "surface": settings.SURFACE}
+        {"status": "ok", "version": VERSION, "schema": SCHEMA_VERSION, "surface": settings.SURFACE}
     )
 
 
 @login_required(login_url="/login/")
 def portal(request):
-    return render(request, "portal.html")
+    from django.conf import settings
+
+    return render(request, "portal.html", {"vault_enabled": settings.VAULT_ENABLED})
 
 
 @user_passes_test(
@@ -55,6 +75,7 @@ def asset(request, name):
         "forms.css",
         "portal.js",
         "admin.js",
+        "reviewer.css",
         "vendor/three.module.js",
         "vendor/three.core.js",
         "vendor/THREE-LICENSE.txt",

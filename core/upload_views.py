@@ -50,7 +50,7 @@ def cancel(request, upload_id):
         storage.Upload.objects.filter(pk=upload_id, user_id=request.user.pk).update(
             offset=F("offset")
         )
-        upload = storage.get_upload(upload_id, request.user.pk, token_id(request))
+        upload = storage.get_upload(upload_id, request.user.pk, token_id(request), cancelling=True)
         if upload.state == "complete":
             raise storage.Rejected("Completed archives cannot be deleted", 409)
         upload.state = "cancelled"

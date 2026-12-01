@@ -7,7 +7,7 @@ class SurfaceTests(TestCase):
             with override_settings(ROOT_URLCONF=urlconf):
                 response = self.client.get("/health")
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json()["version"], "0.1.0")
+                self.assertEqual(response.json()["version"], "0.2.1")
 
     def test_upload_api_requires_real_authentication(self):
         response = self.client.get("/api/buckets", HTTP_X_RELAY_USER="admin")

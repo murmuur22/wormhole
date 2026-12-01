@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from pathlib import Path
@@ -93,3 +94,35 @@ MAX_PENDING_PER_ACCOUNT = 4
 MAX_PENDING_BYTES = 8 * 1024**3
 MAX_PENDING_BYTES_PER_ACCOUNT = 2 * 1024**3
 UPLOAD_TTL_SECONDS = 86400
+
+# Additive, opt-in namespace; legacy uploads retain their original destination.
+VAULT_ENABLED = os.environ.get("WORMHOLE_VAULT_ENABLED", "0") == "1"
+VAULT_DEFAULT_FOLDERS = json.loads(
+    os.environ.get("WORMHOLE_VAULT_DEFAULT_FOLDERS", '["Documents", "Photos"]')
+)
+VAULT_QUOTA_BYTES = int(os.environ.get("WORMHOLE_VAULT_QUOTA_BYTES", str(10 * 1024**3)))
+if VAULT_QUOTA_BYTES < 0:
+    raise ValueError("Vault quota must be nonnegative")
+
+# Explicit opt-in to ONE existing shared intake. Never adopt historical files.
+_reviewer_intake = os.environ.get("WORMHOLE_REVIEWER_INTAKE_BUCKET_ID", "")
+if _reviewer_intake and not re.fullmatch(r"[1-9][0-9]*", _reviewer_intake):
+    raise ValueError("Reviewer intake must be a positive shared bucket ID")
+REVIEWER_INTAKE_BUCKET_ID = int(_reviewer_intake) if _reviewer_intake else None
+
+# Operator-only roots; workspace stores only IDs, labels and enablement.
+from core.destinations import validate_registry  # noqa: E402
+
+REVIEWER_DESTINATIONS = validate_registry(json.loads(
+    os.environ.get("WORMHOLE_REVIEWER_DESTINATIONS", "{}")
+))
+
+# Separate operator enrollment; no HTTP path or identity enrollment authority.
+REVIEWER_STORAGE_PINS = json.loads(os.environ.get("WORMHOLE_REVIEWER_STORAGE_PINS", "{}"))
+# Explicit attestation: directories/ancestors cannot be mutated by other writers
+# during disposition. Default off; do not enable on an unqualified shared mount.
+REVIEWER_EXCLUSIVE_WRITER = os.environ.get("WORMHOLE_REVIEWER_EXCLUSIVE_WRITER", "0") == "1"
+
+# One separate operator pin, never a library destination or an HTTP path field.
+# Empty by default; no host path is hardwired or automatically enrolled.
+REVIEWER_TRASH_PIN = json.loads(os.environ.get("WORMHOLE_REVIEWER_TRASH_PIN", "{}"))

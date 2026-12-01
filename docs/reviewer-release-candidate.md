@@ -1,0 +1,9 @@
+# Wormhole v0.2.1-rc2 — Incoming Reviewer prerelease
+
+Test release only. The application reports 0.2.1/schema 3; the image and GitHub release use the distinct v0.2.1-rc2 candidate identifier. Readiness independently probes the required migration tables and columns through core.0009. Do not run an earlier image against upgraded state; rehearse and keep a matched rollback backup.
+
+The standalone administrator workspace supports explicit per-file destination selection, approval and verified move, attachment download, and a separately pinned Trash target. Trash starts with a 30-day per-item retention period measured from completed disposition, adjustable by administrators. No purge timer is installed. Expiry defaults to dry-run; do not schedule apply until storage and operator recovery have been qualified.
+
+All storage actions start closed. Deployments must configure their own intake bucket and named, pinned destination and Trash mounts; no paths are preconfigured by this release. Follow `docs/reviewer-phase3.md` and `docs/reviewer-phase4.md` in the tagged source. Scope mounts narrowly; never expose an entire media tree or use symlink destinations. Intake must be outside media scanner coverage. Review moves require same-device storage, exclusive namespace/content writers and shared local SQLite/state/lock. The container rehearsal does not qualify host bind mounts, ACL/share writers, or any live library. If outside writers can modify the managed entries or ancestor namespaces, leave moves and permanent cleanup disabled: POSIX unlink cannot atomically condition deletion on file identity.
+
+Verify all release assets against SHA256SUMS before loading the image. Compare the exact loaded image ID, platform and user to image-inspect.json. Rehearse migration, real upload/approval, Trash and matched restore on disposable target storage before any live change. An unexpected or uncertain operation needs journal and byte readback, not automatic retry.

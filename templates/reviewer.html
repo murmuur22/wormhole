@@ -1,0 +1,90 @@
+<!doctype html>
+{% load tz %}{% timezone "UTC" %}
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Wormhole · Incoming reviewer</title>
+  <link rel="stylesheet" href="/static/app.css"><link rel="stylesheet" href="/static/reviewer.css">
+</head>
+<body>
+<header class="review-header">
+  <a class="wordmark" href="/admin/">wormhole / admin</a>
+  <span class="eyebrow">INCOMING FILE REVIEWER</span>
+  <form method="post" action="/logout/">{% csrf_token %}<button class="text-button">Sign out ↗</button></form>
+</header>
+<main class="review-workspace">
+  <div class="review-title"><div><p class="eyebrow">SHARED INTAKE / {% if intake %}{{ intake.name }}{% else %}NOT CONFIGURED{% endif %}</p><h1>Incoming.</h1><p>Received is not approved. Nothing publishes automatically.</p></div><span class="count">{{ page.paginator.count }} awaiting review</span></div>
+  <div class="review-grid">
+    <section class="queue" aria-labelledby="queue-title">
+      <div class="panel-heading"><h2 id="queue-title">Awaiting review</h2><span>OLDEST FIRST</span></div>
+      <ul>
+      {% for item in queue %}
+        <li><a {% if item.pk == selected.pk %}aria-current="true"{% endif %} href="?page={{ page.number }}&amp;item={{ item.upload_id }}"><span class="queue-file">{{ item.original_name }}</span><span>{{ item.upload.user.username }} · {{ item.size|filesizeformat }}</span><time datetime="{{ item.received|date:'c' }}">{{ item.received|date:'Y-m-d H:i' }} UTC</time></a></li>
+      {% empty %}<li class="empty">No files awaiting review.<br>Only new completed uploads to the selected shared intake are enrolled.</li>{% endfor %}
+      </ul>
+      {% if page.has_other_pages %}<nav class="pagination" aria-label="Queue pages">{% if page.has_previous %}<a href="?page={{ page.previous_page_number }}">← Previous</a>{% endif %}<span>{{ page.number }} / {{ page.paginator.num_pages }}</span>{% if page.has_next %}<a href="?page={{ page.next_page_number }}">Next →</a>{% endif %}</nav>{% endif %}
+    </section>
+    <section class="selected" aria-labelledby="selected-title">
+      <div class="panel-heading"><h2 id="selected-title">Selected file</h2><span>INTAKE RECEIPT</span></div>
+      {% if selected %}
+      <div class="file-detail"><span class="status-chip">Awaiting review</span><h3>{{ selected.original_name }}</h3>
+        <dl><dt>Uploaded by</dt><dd>{{ selected.upload.user.username }}</dd><dt>Size</dt><dd>{{ selected.size|filesizeformat }} <span>({{ selected.size }} bytes)</span></dd><dt>Received</dt><dd>{{ selected.received|date:'Y-m-d H:i:s' }} UTC</dd><dt>Shared intake</dt><dd>{{ intake.name }}</dd><dt>Receipt ID</dt><dd class="receipt">{{ selected.upload_id }}</dd><dt>SHA-256</dt><dd class="receipt">{{ selected.sha256 }}</dd></dl>
+        <h3>Destination intent</h3><p>{{ destination_label }}</p>
+        <form method="post" action="/admin/reviewer/items/{{ selected.upload_id }}/destination/">{% csrf_token %}
+          <input type="hidden" name="revision" value="{{ selected.destination_revision }}">
+          <label>Destination <select name="destination_id" required><option value="">Choose an enabled destination</option>{% for destination in destinations %}<option value="{{ destination.pk }}" {% if selected.destination_id == destination.pk %}selected{% endif %}>{{ destination.label }} ({{ destination.pk }})</option>{% endfor %}</select></label>
+          <button type="submit">Save destination</button>
+        </form><p>Saving selection alone does not approve or move bytes.</p>
+        <p><a href="/admin/reviewer/items/{{ selected.upload_id }}/download/">Download for inspection (attachment only)</a></p>
+        {% if can_approve %}
+        <form method="post" action="/admin/reviewer/items/{{ selected.upload_id }}/approve/">{% csrf_token %}
+          <input type="hidden" name="destination_id" value="{{ selected.destination_id }}">
+          <input type="hidden" name="revision" value="{{ selected.destination_revision }}">
+          <input type="hidden" name="preset_revision" value="{{ selected_preset.revision }}">
+          <p>Approve this receipt and move to {{ destination_label }}. Requires operator-qualified storage. Existing files are never replaced.</p>
+          <button type="submit">Approve and move</button>
+        </form>
+        {% endif %}
+        {% if trash_policy.enabled %}
+        <form method="post" action="/admin/reviewer/items/{{ selected.upload_id }}/trash/">{% csrf_token %}
+          <input type="hidden" name="target_id" value="trash">
+          <input type="hidden" name="revision" value="{{ selected.destination_revision }}">
+          <input type="hidden" name="policy_revision" value="{{ trash_policy.revision }}">
+          <p>Move this exact receipt to the separately operator-pinned Trash. No restore workflow is available.</p>
+          <button type="submit">Move to Trash</button>
+        </form>
+        {% endif %}
+      </div>
+      {% else %}<div class="file-detail empty">Select a queued file to see its intake receipt.</div>{% endif %}
+      <div class="action-area"><p class="eyebrow">BOUNDED REVIEW DISPOSITION</p><p>Not available in this candidate: restore or an installed scheduler. File contents are never embedded or previewed.</p>
+        <h3>Stopped / in-progress attempts (up to 50)</h3><p>Do not retry or reset these receipts. Preserve every copy and contact the operator. Approval with intake cleanup unconfirmed is not a completed move.</p>
+        <ul>{% for item in stopped %}<li>{{ item.original_name }} · {{ item.upload_id }} · {{ item.get_status_display }} · journal {{ item.disposition.phase }}</li>{% empty %}<li>None.</li>{% endfor %}</ul>
+        <h3>Recently approved and moved (up to 20)</h3><ul>{% for item in recent %}<li>{{ item.original_name }} · {{ item.upload_id }} · destination {{ item.disposition.destination_id }} · {{ item.disposition.finished|date:'Y-m-d H:i:s' }} UTC</li>{% empty %}<li>None.</li>{% endfor %}</ul>
+        <h3>Completed Trash (up to 50)</h3><ul>{% for journal in trashed %}<li>{{ journal.item.original_name }} · {{ journal.item.upload_id }} · intake conclusively retired {{ journal.finished|date:'Y-m-d H:i:s' }} UTC · eligible to expire under current policy {{ journal.eligible|date:'Y-m-d H:i:s' }} UTC · {% if journal.expiry %}expiry {{ journal.expiry.phase }}{% else %}not purged{% endif %}</li>{% empty %}<li>None.</li>{% endfor %}</ul>
+      </div>
+    </section>
+    <aside class="review-settings" aria-labelledby="settings-title">
+      <div class="panel-heading"><h2 id="settings-title">Workspace settings</h2></div>
+      <h3>Intake selection</h3><p>{% if intake %}{{ intake.name }} · bucket ID {{ intake.pk }}{% else %}Disabled. Operator must explicitly select an existing shared bucket ID.{% endif %}</p><p>Operator-managed. Existing files are not adopted. Personal buckets stay separate.</p>
+      <h3>Destination presets</h3><p>Administrator configuration. IDs and storage roots are pinned by the operator outside this workspace. Host paths are never displayed.</p>
+      {% for preset in presets %}<form method="post" action="/admin/reviewer/destinations/">{% csrf_token %}
+        <p>Operator ID: {{ preset.pk }}</p><input type="hidden" name="destination_id" value="{{ preset.pk }}"><input type="hidden" name="revision" value="{{ preset.revision }}">
+        <label>Label <input name="label" value="{{ preset.label }}" maxlength="80" required></label>
+        <label>Availability <select name="enabled"><option value="0" {% if not preset.enabled %}selected{% endif %}>Disabled</option><option value="1" {% if preset.enabled %}selected{% endif %}>Enabled</option></select></label>
+        <button type="submit">Save preset</button>
+      </form>{% empty %}<p>No operator IDs configured.</p>{% endfor %}
+      <h3>Trash &amp; retention</h3><p>Separate operator target: trash. No path can be entered here. Default closed; retention defaults to 30 days (1–3650). Current policy applies to all conclusively completed Trash entries, measured from completed intake retirement, never mtime. Changing days changes eligibility of existing entries. Disabling policy stops Trash and expiry; it does not erase content.</p>
+      <form method="post" action="/admin/reviewer/trash/settings/">{% csrf_token %}
+        <input type="hidden" name="target_id" value="trash"><input type="hidden" name="revision" value="{{ trash_policy.revision|default:0 }}">
+        <label>Availability <select name="enabled"><option value="0" {% if not trash_policy.enabled %}selected{% endif %}>Disabled</option><option value="1" {% if trash_policy.enabled %}selected{% endif %}>Enabled (requires operator pin)</option></select></label>
+        <label>Retention days <input type="number" name="days" min="1" max="3650" value="{{ trash_policy.days|default:30 }}" required></label>
+        <button type="submit">Save Trash policy</button>
+      </form>
+      <p>Policy revision {{ trash_policy.revision|default:0 }}. Eligible does not mean deleted. Expiry is a separate local operator command, read-only by default; no scheduler is installed.</p>
+      <div class="scope-note">UNPUBLISHED LOCAL CANDIDATE<br>Operator storage enrollment and exclusive-writer qualification required. No deployment or independent approval implied. Cross-filesystem moves and restore remain blocked.</div>
+    </aside>
+  </div>
+  <footer>WORMHOLE / CONTROLLED INTAKE <span>Session-only administrator access · No automatic publishing</span></footer>
+</main>
+</body></html>
+{% endtimezone %}

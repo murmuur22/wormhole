@@ -155,9 +155,11 @@ def revoke_token(request):
 @api(admin=True)
 def state(request):
     from core.models import Upload
+    from core.personal import admin_state
 
     return JsonResponse(
         {
+            "personal": admin_state(),
             "accounts": [
                 {
                     "id": u.pk,
@@ -192,7 +194,9 @@ def state(request):
                     "bucket_id": u.bucket_id,
                     "sha256": u.sha256,
                 }
-                for u in Upload.objects.order_by("-created")[:100]
+                for u in Upload.objects.filter(vault__isnull=True).order_by("-created")[
+                    :100
+                ]
             ],
         }
     )

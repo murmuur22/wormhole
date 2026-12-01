@@ -10,6 +10,55 @@ const fixedTime=params.has('time')?Number(params.get('time')):null;
 let demoPhase=null;
 window.wormhole={ready:false,renderer:'not started',frameCount:0};
 const csrf=()=>document.querySelector('[name=csrfmiddlewaretoken]').value;
+const isVault=()=>$('destination-kind')?.value==='vault';
+let vaultReady=false,managedVault=false;
+const destinationReady=()=>isVault()?vaultReady:!!$('bucket').value;
+function renderTree(data){
+ const tree=$('vault-tree'),opened=new Map([...tree.querySelectorAll('details')].map(d=>[d.dataset.folder,d.open]));
+ tree.replaceChildren();
+ const lists=new Map([['',tree]]);
+ function folderList(folder){
+  if(lists.has(folder))return lists.get(folder);
+  const i=folder.lastIndexOf('/'),parent=folderList(i<0?'':folder.slice(0,i));
+  const row=document.createElement('li'),details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('ul');
+  details.dataset.folder=folder;details.open=opened.get(folder)??true;
+  summary.textContent=folder.slice(i+1);details.append(summary,list);row.append(details);parent.append(row);lists.set(folder,list);return list;
+ }
+ for(const folder of data.folders)folderList(folder);
+ for(const file of data.files){
+  const row=document.createElement('li'),link=document.createElement('a');link.href=`/api/vault/files/${encodeURIComponent(file.id)}`;link.textContent=`${file.name} · ${file.size.toLocaleString()} bytes`;row.append(link);folderList(file.folder).append(row);
+ }
+ if(!tree.childElementCount){const row=document.createElement('li');row.textContent='No files yet.';tree.append(row);}
+}
+async function loadVault(){
+ if(!$('vault-panel')||$('vault-refresh').disabled)return;
+ $('vault-refresh').disabled=true;
+ vaultReady=false;updateDestination();
+ try{
+  const data=await request('/api/vault');
+  managedVault=Array.isArray(data.destinations);
+  const select=$('vault-destination'),previous=select.value;
+  select.replaceChildren(...(managedVault?['',...data.destinations]:[]).map(folder=>new Option(folder||'My folder',folder)));
+  if(managedVault&&data.destinations.includes(previous))select.value=previous;
+  $('vault-summary').textContent=`${data.charged_bytes.toLocaleString()} / ${data.quota_bytes.toLocaleString()} bytes retained + reserved`;
+  $('vault-folders').replaceChildren(...data.folders.map(folder=>new Option(folder,folder)));
+  renderTree(data);vaultReady=true;
+ }catch(e){$('vault-summary').textContent=e.message;$('vault-tree').replaceChildren();}
+ finally{$('vault-refresh').disabled=false;updateDestination();}
+}
+function updateDestination(){
+ $('bucket').hidden=isVault();
+ if($('vault-folder')){
+  $('vault-folder').hidden=!isVault()||managedVault;
+  document.querySelector('label[for="vault-folder"]').hidden=$('vault-folder').hidden;
+  $('vault-folder').disabled=!isVault()||managedVault||busy||!vaultReady;
+  $('vault-destination').hidden=!isVault()||!managedVault;
+  $('vault-destination-label').hidden=$('vault-destination').hidden;
+  $('vault-destination').disabled=!isVault()||!managedVault||busy||!vaultReady;
+ }
+ $('toss').disabled=busy||!selected||!destinationReady();
+}
+if($('destination-kind')){$('destination-kind').onchange=updateDestination;$('vault-refresh').onclick=loadVault;}
 async function request(url,method='GET',body,headers={}){
  const response=await fetch(url,{method,headers:{'X-CSRFToken':csrf(),...headers},body,credentials:'same-origin',redirect:'error'});
  const data=await response.json();
@@ -24,10 +73,10 @@ function setFile(file){
  if(busy||!file)return;
  selected=file;$('file-name').textContent=file.name;$('file-size').textContent=`${file.size.toLocaleString()} bytes`;
  $('cargo-name').textContent=file.name;$('cargo').hidden=false;$('cargo').classList.remove('flying');
- $('toss').disabled=!$('bucket').value;$('status').textContent='';$('mode').textContent='CARGO READY';
+ $('toss').disabled=!destinationReady();$('status').textContent='';$('mode').textContent='CARGO READY';
 }
 $('file').onchange=e=>setFile(e.target.files[0]);
-$('bucket').onchange=()=>{$('toss').disabled=!selected||!$('bucket').value;};
+$('bucket').onchange=updateDestination;
 $('chamber').ondragover=e=>{e.preventDefault();$('dropzone').classList.add('dragging');};
 $('chamber').ondragleave=e=>{if(!$('chamber').contains(e.relatedTarget))$('dropzone').classList.remove('dragging');};
 $('chamber').ondrop=e=>{e.preventDefault();$('dropzone').classList.remove('dragging');setFile(e.dataTransfer.files[0]);};
@@ -35,12 +84,14 @@ $('motion').onclick=()=>{paused=!paused;updateMotionLabel();};
 function updateMotionLabel(){$('motion').textContent=paused?'Resume motion ▷':'Pause motion ‖';}
 reduced.addEventListener('change',e=>{paused=e.matches;updateMotionLabel();});updateMotionLabel();
 $('toss').onclick=async()=>{
- if(!selected||busy||!$('bucket').value)return;
+ if(!selected||busy||!destinationReady())return;
  busy=true;$('toss').disabled=true;$('file').disabled=true;$('bucket').disabled=true;
+ if($('destination-kind')){$('destination-kind').disabled=true;updateDestination();}
  let uid;
  try{
   $('mode').textContent='TRANSFERRING';
-  const upload=await request('/api/uploads','POST',JSON.stringify({name:selected.name,size:selected.size,bucket_id:Number($('bucket').value)}),{'Content-Type':'application/json'});uid=upload.id;
+  const destination=isVault()?{folder:$(managedVault?'vault-destination':'vault-folder').value}:{bucket_id:Number($('bucket').value)};
+  const upload=await request(isVault()?'/api/vault/uploads':'/api/uploads','POST',JSON.stringify({name:selected.name,size:selected.size,...destination}),{'Content-Type':'application/json'});uid=upload.id;
   let offset=0;
   while(offset<selected.size){
    const bytes=await selected.slice(offset,offset+upload.chunk_bytes).arrayBuffer();
@@ -55,10 +106,11 @@ $('toss').onclick=async()=>{
   absorbing=false;$('cargo').hidden=true;$('cargo').classList.remove('flying');
   $('mode').textContent='ARCHIVED';$('status').textContent=`Archived ${receipt.name} · ${receipt.size.toLocaleString()} bytes · SHA256 ${receipt.sha256}`;
   selected=null;$('file').value='';$('file-name').textContent='Choose a file ↗';$('file-size').textContent='or drop a file anywhere';
+  await loadVault();
  }catch(e){
   absorbing=false;$('mode').textContent='NOT CONFIRMED';$('status').textContent=`Not confirmed: ${e.message}. Your original file is unchanged.`;
   if(uid){try{await request(`/api/uploads/${uid}`,'DELETE');}catch{/* A lost final response can mean the server committed; never delete a completed archive. */}}
- }finally{busy=false;$('file').disabled=false;$('bucket').disabled=false;$('toss').disabled=!selected||!$('bucket').value;}
+ }finally{busy=false;$('file').disabled=false;$('bucket').disabled=false;if($('destination-kind'))$('destination-kind').disabled=false;updateDestination();}
 };
 function resize(){
  if(!renderer||$('portal').hidden)return;
@@ -154,3 +206,5 @@ function initScene(){
 }
 initScene();
 loadBuckets();
+loadVault();
+updateDestination();

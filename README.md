@@ -1,14 +1,16 @@
 # Wormhole
 
-A shared media-archive intake service for people and AI agents.
+A shared media-archive intake service with opt-in personal vaults for people, and scoped legacy intake for AI agents.
+
+0.2.1 is an unpublished personal-buckets candidate. Read [the upgrade, recovery, and rollback draft](docs/updating.md) and [the underlying vault behavior and limits](docs/vault-candidate.md). Vaults default OFF; the Compose default is a local `wormhole:0.2.1-candidate` image, not a published registry artifact. No `/library/Wormhole` move is included.
 
 - **Human portal:** sign in, pick or drop a file, choose an assigned bucket, and Toss into a full-viewport Three.js ASCII wormhole. The absorption animation completes only after a real storage receipt.
 - **Separate administration surface:** create/disable archivists, configure shared buckets/sub-buckets, assign explicit upload grants, issue/revoke narrowly scoped agent tokens, and inspect recent transfer metadata.
 - **Agent CLI:** list permitted buckets and upload through the same chunk/integrity/permission contract, with JSON receipts.
 
-No public signup, default password, file execution, archive browsing/download or archive deletion endpoint is included. Upload permission does not imply those powers. The admin listener does not register upload routes; the portal listener does not register administration routes.
+No public signup, default password, file execution, shared archive browsing/download or archive deletion endpoint is included. With vaults enabled, authenticated owners alone can list and download their own acknowledged vault files as attachments. Legacy upload grants and tokens do not imply vault powers. The admin listener does not register upload routes; the portal listener does not register administration routes.
 
-## 0.1.0 deployment
+## Legacy deployment baseline and candidate
 
 Use Docker on the application host, with **local** persistent state/SQLite/temporary parts and a separately mounted archive directory. For the intended Relay VM + Babel NAS setup, mount Samba on the host VM and bind only the required archive subtree into the containers. An archive identity marker and host-side mount verification prevent an absent share from becoming an accidental local archive.
 
@@ -16,7 +18,7 @@ Use Docker on the application host, with **local** persistent state/SQLite/tempo
 - [Operator-controlled Docker updates and rollback](docs/updating.md)
 - [Relay Gateway permissions, cookies and headers](docs/relay.md)
 
-The initial image/build targets Linux amd64. Release source, image archive and operator bundle do not install services, change Samba, register Relay targets or create access grants. Real Babel filesystem/reconnect behavior and installed Relay compatibility remain installation acceptance checks.
+The published 0.1.0 image/build targeted Linux amd64. Candidate native Docker execution on the Mac mini is Linux aarch64 and does not qualify an amd64 artifact. Source, image archives and operator bundles do not install services, change Samba, register Relay targets or create access grants. Real Babel filesystem/reconnect behavior and installed Relay compatibility remain installation acceptance checks.
 
 ## Agent CLI
 
@@ -52,6 +54,6 @@ npm run test:browser
 
 Tests use disposable synthetic accounts/media and real local listeners, browser requests and CLI transfers. `WORMHOLE_TEST_TMPDIR` can select a suitable scratch directory. `WORMHOLE_BROWSER_EXECUTABLE` can select an already-installed compatible Chromium. The browser runner owns and closes its fixture processes and writes screenshots/results under ignored `artifacts/`.
 
-GitHub Actions additionally builds and runs the actual Linux Docker image with disposable mounted directories. This tests the image, persistence and missing-marker refusal, **not** a real SMB server. Versioned image publication occurs only on an explicitly pushed release tag after the qualification steps pass. There is no automatic deployment.
+The candidate workflow is manual qualification only; publication is disabled. Docker qualification uses disposable mounted directories and tests persistence and missing-marker refusal, **not** a real SMB server. No workflow was invoked by preparing this checkout, and there is no automatic deployment.
 
 See [third-party notices](THIRD_PARTY_NOTICES.md). An original-code project license has not been selected.

@@ -1,13 +1,13 @@
 name: wormhole
 x-common: &common
-  image: ${WORMHOLE_IMAGE:-ghcr.io/murmuur22/wormhole:0.1.0}
+  image: ${WORMHOLE_IMAGE:-wormhole:0.2.1-candidate}
   user: "${WORMHOLE_UID:-10001}:${WORMHOLE_GID:-10001}"
   restart: unless-stopped
   stop_grace_period: 120s
   read_only: true
   cap_drop: [ALL]
-  security_opt: [no-new-privileges:true]
-  tmpfs: [/tmp:size=64m,mode=1777]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=64m,mode=1777"]
   environment: &environment
     WORMHOLE_SECRET_KEY: ${WORMHOLE_SECRET_KEY:?Set a private random secret}
     WORMHOLE_ARCHIVE_ID: ${WORMHOLE_ARCHIVE_ID:?Set the archive marker identity}
@@ -16,6 +16,9 @@ x-common: &common
     WORMHOLE_HOSTS: ${WORMHOLE_HOSTS:-127.0.0.1,localhost}
     WORMHOLE_SECURE_COOKIES: ${WORMHOLE_SECURE_COOKIES:-1}
     WORMHOLE_FRAME_ANCESTOR: ${WORMHOLE_FRAME_ANCESTOR:-}
+    WORMHOLE_VAULT_ENABLED: ${WORMHOLE_VAULT_ENABLED:-0}
+    WORMHOLE_VAULT_DEFAULT_FOLDERS: '${WORMHOLE_VAULT_DEFAULT_FOLDERS:-["Documents","Photos"]}'
+    WORMHOLE_VAULT_QUOTA_BYTES: ${WORMHOLE_VAULT_QUOTA_BYTES:-10737418240}
   volumes:
     - type: bind
       source: ${WORMHOLE_STATE_PATH:?Set a local state directory}

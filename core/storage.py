@@ -57,12 +57,23 @@ def upload_lock(upload_id=None, user_id=None):
             raise Rejected("Upload not found", 404)
         name = "upload-" + str(upload_id) + ".lock"
     with directory(settings.STATE_DIR) as fd:
-        lock = os.open(
-            name,
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-            0o600,
-            dir_fd=fd,
-        )
+        # macOS can return ENOENT to one of two simultaneous guarded O_CREAT
+        # opens of a new lock (reproduced on APFS). Retry once, with identical
+        # descriptor-relative flags; never follow a symlink or change location.
+        for attempt in range(2):
+            try:
+                lock = os.open(
+                    name,
+                    os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    0o600,
+                    dir_fd=fd,
+                )
+                break
+            except FileNotFoundError:
+                if attempt:
+                    raise
+        else:
+            raise Rejected("Lock unavailable", 503)
         try:
             if not stat.S_ISREG(os.fstat(lock).st_mode):
                 raise Rejected("Invalid lock", 503)
@@ -117,7 +128,7 @@ def allowed(user_id, bucket_id, token_id=None):
         raise Rejected("Upload not permitted", 403)
 
 
-def get_upload(upload_id, user_id, requesting_token_id=None, allow_finalizing=False):
+def get_upload(upload_id, user_id, requesting_token_id=None, allow_finalizing=False, *, cancelling=False):
     upload = (
         Upload.objects.filter(pk=upload_id, user_id=user_id)
         .select_related("bucket")
@@ -125,9 +136,19 @@ def get_upload(upload_id, user_id, requesting_token_id=None, allow_finalizing=Fa
     )
     if not upload:
         raise Rejected("Upload not found", 404)
-    allowed(user_id, upload.bucket_id, upload.token_id)
-    if requesting_token_id:
-        allowed(user_id, upload.bucket_id, requesting_token_id)
+    if upload.vault_id:
+        from core.personal import authorize_write
+        from core.vault import authorize
+
+        authorize(user_id, requesting_token_id or upload.token_id)
+        if upload.vault.user_id != user_id:
+            raise Rejected("Upload not found", 404)
+        if not cancelling and upload.state != "complete":
+            authorize_write(upload)
+    else:
+        allowed(user_id, upload.bucket_id, upload.token_id)
+        if requesting_token_id:
+            allowed(user_id, upload.bucket_id, requesting_token_id)
     if upload.state != "complete" and upload.created < timezone.now() - timedelta(
         seconds=settings.UPLOAD_TTL_SECONDS
     ):
@@ -151,8 +172,9 @@ def receipt(upload):
     }
 
 
-def begin(user, token, data):
-    name, size, bucket_id = data["name"], data["size"], data["bucket_id"]
+def begin(user, token, data, vault=False):
+    name, size = data["name"], data["size"]
+    bucket_id = None if vault else data["bucket_id"]
     if (
         not isinstance(name, str)
         or not 1 <= len(name) <= 240
@@ -163,7 +185,7 @@ def begin(user, token, data):
     if (
         type(size) is not int
         or not 0 <= size <= settings.MAX_FILE_BYTES
-        or type(bucket_id) is not int
+        or (not vault and type(bucket_id) is not int)
     ):
         raise Rejected("Invalid file size or destination")
     expected = data.get("sha256", "")
@@ -173,7 +195,8 @@ def begin(user, token, data):
         raise Rejected("Invalid checksum")
     verify_archive()
     with upload_lock(), transaction.atomic():
-        allowed(user.pk, bucket_id, token.pk if token else None)
+        if not vault:
+            allowed(user.pk, bucket_id, token.pk if token else None)
         pending = Upload.objects.filter(
             state__in=["pending", "finalizing", "reconcile"]
         )
@@ -186,10 +209,18 @@ def begin(user, token, data):
             > settings.MAX_PENDING_BYTES
         ):
             raise Rejected("Pending upload limit reached", 429)
+        vault_record, vault_path, personal_generation = None, "", None
+        if vault:
+            from core.vault import reserve
+
+            vault_record, vault_path, personal_generation = reserve(user, token, data, size)
         upload = Upload.objects.create(
             user=user,
             token=token,
             bucket_id=bucket_id,
+            vault=vault_record,
+            vault_path=vault_path,
+            personal_generation=personal_generation,
             original_name=name,
             size=size,
             expected_sha256=expected,
@@ -244,8 +275,24 @@ def append(user, upload_id, offset, body, digest, requesting_token_id=None):
     return {"id": str(upload.pk), "offset": upload.offset}
 
 
+def open_archive_child(parent, name, mode):
+    """Create or open a directory and sync the parent entry before descending."""
+    try:
+        os.mkdir(name, mode, dir_fd=parent)
+    except FileExistsError:
+        pass
+    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        # An earlier attempt (or concurrent creator) may not have synced it.
+        os.fsync(parent)
+    except BaseException:
+        os.close(child)
+        raise
+    return child
+
+
 @contextlib.contextmanager
-def bucket_directory(bucket):
+def bucket_directory(bucket, *, create=True):
     if not re.fullmatch(
         r"[a-zA-Z0-9_-]{1,64}(?:/[a-zA-Z0-9_-]{1,64}){0,14}", bucket.folder
     ):
@@ -255,12 +302,12 @@ def bucket_directory(bucket):
         fd = os.dup(root)
         try:
             for name in bucket.folder.split("/"):
-                try:
-                    os.mkdir(name, 0o750, dir_fd=fd)
-                except FileExistsError:
-                    pass
-                next_fd = os.open(
-                    name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+                next_fd = (
+                    open_archive_child(fd, name, 0o750)
+                    if create
+                    else os.open(
+                        name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+                    )
                 )
                 os.close(fd)
                 fd = next_fd

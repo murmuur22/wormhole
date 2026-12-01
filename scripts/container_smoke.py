@@ -127,7 +127,8 @@ print(json.dumps({'token':raw,'bucket':b.pk}))
                         if (
                             observed["status"] == "ok"
                             and observed["surface"] == surface
-                            and observed["version"] == "0.1.0"
+                            and observed["version"] == "0.2.1"
+                            and observed["schema"] == 3
                         ):
                             break
                     except (OSError, ValueError):
@@ -136,7 +137,7 @@ print(json.dumps({'token':raw,'bucket':b.pk}))
                 else:
                     raise RuntimeError("Container did not become healthy")
             report.append(
-                "Both non-root read-only Docker surfaces report version 0.1.0 with real database and archive marker"
+                "Both non-root read-only Docker surfaces report version 0.2.1/schema 3 with real database and archive marker"
             )
             try:
                 urllib.request.urlopen(urls[0] + "/admin/", timeout=4)
